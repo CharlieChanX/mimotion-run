@@ -9,10 +9,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     if: github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：https://www.jianshu.com/p/bb82b3ad1d11,需要repo和workflow权限
+          # Use the workflow's own GITHUB_TOKEN with explicit contents:write
+          # instead of a long-lived PAT. The stored PAT authenticates as
+          # CharlieChanX but has no write scope on this repo, so every
+          # "random cron" push was rejected with HTTP 403 and the schedule
+          # has been frozen since 2025-08-18.
+          token: ${{ github.token }}
       - name: random cron
         run: |
           sed -i -E "s/(- cron: ')[0-9]+( [^[:space:]]+ \* \* \*')/\1$(($RANDOM % 10))\2/g" .github/workflows/run.yml
