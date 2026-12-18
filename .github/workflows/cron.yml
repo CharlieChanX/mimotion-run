@@ -10,21 +10,49 @@ jobs:
     timeout-minutes: 3
     if: github.event.workflow_run.conclusion == 'success'
     permissions:
-      contents: write
+      contents: read
     steps:
+      # Fetch and push over SSH using a repo deploy key.
+      #
+      # Why not the workflow's own GITHUB_TOKEN: GitHub refuses any push that
+      # creates or updates a file under .github/workflows unless the pushing
+      # identity holds the separate `workflows` grant. The built-in GITHUB_TOKEN
+      # can never hold it -- `workflows` is not a key the `permissions:` block
+      # accepts -- and a PAT would need the classic `workflow` scope or the
+      # fine-grained Workflows: write permission. An SSH deploy key is not a
+      # GitHub App and is not subject to that check, so it can push a
+      # workflow-file change.
+      #
+      # Remote error this replaces (run 395, 2026-12-18):
+      #   ! [remote rejected] master -> master (refusing to allow a GitHub App
+      #   to create or update workflow `.github/workflows/run.yml` without
+      #   `workflows` permission)
+      #
+      # `ssh-key` makes actions/checkout use an ssh:// remote and point
+      # core.sshCommand at the deploy key, so the push below is authenticated
+      # by SSH rather than by a token.
+      #
+      # persist-credentials must stay enabled (the default): checkout only
+      # writes core.sshCommand into the local git config when it is, and that
+      # config is what the later `git push` step relies on.
+      #
+      # ssh-known-hosts is passed explicitly because checkout only implicitly
+      # adds the github.com ssh-rsa host key, while modern OpenSSH offers
+      # ssh-ed25519 first; with ssh-strict (the default) an unlisted host key
+      # would abort the connection. Listing all three host key types makes
+      # host verification deterministic.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # Use the workflow's own GITHUB_TOKEN with explicit contents:write
-          # instead of a long-lived PAT. The stored PAT authenticates as
-          # CharlieChanX but has no write scope on this repo, so every
-          # "random cron" push was rejected with HTTP 403 and the schedule
-          # has been frozen since 2025-08-18.
-          token: ${{ github.token }}
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+          ssh-known-hosts: |
+            github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+            github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+            github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
       - name: random cron
         run: |
           sed -i -E "s/(- cron: ')[0-9]+( [^[:space:]]+ \* \* \*')/\1$(($RANDOM % 10))\2/g" .github/workflows/run.yml
           git config user.name github-actions
           git config user.email github-actions@github.com
-          git add .
+          git add .github/workflows/run.yml
           git commit -m "random cron."
           git push origin master
